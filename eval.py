@@ -97,7 +97,7 @@ def get_parser(**parser_kwargs):
         "-s",
         "--seed",
         type=int,
-        default=23,
+        default=146,
         help="seed for seed_everything",
     )
     parser.add_argument(
@@ -246,26 +246,26 @@ if __name__ == "__main__":
     model.cuda()
     model.eval()
 
-    # real = True
-    real = False
+    real = True
+    # real = False
     save_result = True
     N = 1
     num_batch = 20
     ddim_steps = 20
 
+    print("start eval")
     if real:
-        # data_root = "/home/cuijingzhi/franka/frames/20240323_073715"
-        data_root = "/home/cuijingzhi/franka/frames/20240323_074236"
         paths = ["%04d.jpg" % j for j in range(128)]
-        data_paths = [os.path.join(data_root, path) for path in paths]
-        # data_paths = [
-        #     "/home/cuijingzhi/franka/frames/20240321_082606/0003.jpg",
-        #     "/home/cuijingzhi/franka/frames/20240323_074034/0003.jpg",
-        #     "/home/cuijingzhi/franka/frames/20240323_073715/0068.jpg",
-        #     "/home/cuijingzhi/franka/frames/20240323_073715/0003.jpg"
-        # ]
+        # data_paths = [os.path.join(data_root, path) for path in paths]
+        data_paths = [
+            # "/home/zhouzhiting/Data/panda_data/sim2sim_pd_1/seed_0/env_rand_cam_third_step_10.jpg",
+            # "/home/zhouzhiting/Data/panda_data/sim2sim_pd_1/seed_0/env_rand_cam_third_step_20.jpg",
+            # "/home/zhouzhiting/Data/panda_data/sim2sim_pd_1/seed_0/env_rand_cam_third_step_30.jpg"
+            "/home/zhouzhiting/Projects/latent-diffusion/tmp/real/tmp4.jpg",
+        ]
         dataset = Sim2SimReal(
             data_paths=data_paths,
+            original_size=(480, 640),
             crop_ratio=60 / 70 * 0.95
         )
         eval_dataloader = DataLoader(dataset, batch_size=N, shuffle=False, drop_last=False)

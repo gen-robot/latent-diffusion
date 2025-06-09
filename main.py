@@ -202,7 +202,9 @@ class DataModuleFromConfig(pl.LightningDataModule):
             init_fn = None
         return DataLoader(self.datasets["train"], batch_size=self.batch_size,
                           num_workers=self.num_workers, shuffle=False if is_iterable_dataset else True,
-                          worker_init_fn=init_fn)
+                          worker_init_fn=init_fn,
+                          prefetch_factor=2,
+                          pin_memory=True)
 
     def _val_dataloader(self, shuffle=False):
         if isinstance(self.datasets['validation'], Txt2ImgIterableBaseDataset) or self.use_worker_init_fn:
@@ -213,7 +215,9 @@ class DataModuleFromConfig(pl.LightningDataModule):
                           batch_size=self.batch_size,
                           num_workers=self.num_workers,
                           worker_init_fn=init_fn,
-                          shuffle=shuffle)
+                          shuffle=shuffle,
+                          prefetch_factor=2,
+                          pin_memory=True)
 
     def _test_dataloader(self, shuffle=False):
         is_iterable_dataset = isinstance(self.datasets['train'], Txt2ImgIterableBaseDataset)
@@ -226,7 +230,9 @@ class DataModuleFromConfig(pl.LightningDataModule):
         shuffle = shuffle and (not is_iterable_dataset)
 
         return DataLoader(self.datasets["test"], batch_size=self.batch_size,
-                          num_workers=self.num_workers, worker_init_fn=init_fn, shuffle=shuffle)
+                          num_workers=self.num_workers, worker_init_fn=init_fn, shuffle=shuffle, 
+                          prefetch_factor=2,
+                          pin_memory=True)
 
     def _predict_dataloader(self, shuffle=False):
         if isinstance(self.datasets['predict'], Txt2ImgIterableBaseDataset) or self.use_worker_init_fn:
@@ -234,7 +240,9 @@ class DataModuleFromConfig(pl.LightningDataModule):
         else:
             init_fn = None
         return DataLoader(self.datasets["predict"], batch_size=self.batch_size,
-                          num_workers=self.num_workers, worker_init_fn=init_fn)
+                          num_workers=self.num_workers, worker_init_fn=init_fn,
+                          prefetch_factor=2,
+                          pin_memory=True)
 
 
 class SetupCallback(Callback):
@@ -546,6 +554,7 @@ if __name__ == "__main__":
                     "name": nowname,
                     "save_dir": logdir,
                     "offline": opt.debug,
+                    # "offline": True, 
                     "id": nowname,
                 }
             },
@@ -675,7 +684,8 @@ if __name__ == "__main__":
         # configure learning rate
         bs, base_lr = config.data.params.batch_size, config.model.base_learning_rate
         if not cpu:
-            ngpu = len(lightning_config.trainer.gpus.strip(",").split(','))
+            # ngpu = len(lightning_config.trainer.gpus.strip(",").split(','))
+            ngpu = lightning_config.trainer.gpus if isinstance(lightning_config.trainer.gpus, int) else len(lightning_config.trainer.gpus.strip(",").split(','))
         else:
             ngpu = 1
         if 'accumulate_grad_batches' in lightning_config.trainer:
@@ -741,7 +751,3 @@ if __name__ == "__main__":
             os.rename(logdir, dst)
         if trainer.global_rank == 0:
             print(trainer.profiler.summary())
-
-
-# CUDA_VISIBLE_DEVICES=1 python main.py -b /root/latent-diffusion/configs/latent-diffusion/sim2sim_drawer-kl-8.yaml -t -l /root/data/latent_diffusion_logs --scale_lr False --gpus 0,
-

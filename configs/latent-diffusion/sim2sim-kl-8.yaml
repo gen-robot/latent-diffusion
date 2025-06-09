@@ -46,7 +46,7 @@ model:
       params:
         embed_dim: 4
         monitor: "val/rec_loss"
-        ckpt_path: "models/first_stage_models/kl-f8/model.ckpt"
+        ckpt_path: "/home/zhouzhiting/Projects/latent-diffusion/models/first_stage_models/kl-f8/model.ckpt"
         ddconfig:
           double_z: True
           z_channels: 4
@@ -81,21 +81,21 @@ model:
 data:
   target: main.DataModuleFromConfig
   params:
-    batch_size: 64
+    batch_size: 32 #64
     num_workers: 64
     wrap: False
-    shuffle_val_dataloader: True
+    shuffle_val_dataloader: False #True #?
     train:
       target: ldm.data.sim2sim.Sim2SimBase
       params:
-        len_file: "/data/cuijingzhi/sim2sim_pd_1/cnt.pkl"
-        data_root: "/data/cuijingzhi/sim2sim_pd_1"
+        len_file: "/home/zhouzhiting/Data/panda_data/sim2sim_pd_4/cnt.pkl"  
+        data_root: "/home/zhouzhiting/Data/panda_data/sim2sim_pd_4" 
         split: "train"
     validation:
       target: ldm.data.sim2sim.Sim2SimBase
       params:
-        len_file: "/data/cuijingzhi/sim2sim_pd_1/cnt.pkl"
-        data_root: "/data/cuijingzhi/sim2sim_pd_1"
+        len_file: "/home/zhouzhiting/Data/panda_data/sim2sim_pd_4/cnt.pkl"
+        data_root: "/home/zhouzhiting/Data/panda_data/sim2sim_pd_4" 
         split: "val"
 
 lightning:

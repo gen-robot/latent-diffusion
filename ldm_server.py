@@ -34,8 +34,8 @@ if use_fp16:
 model.cuda()
 model.eval()
 
-# original_size = (480, 640) # real
-original_size = (240, 320)  # sim
+original_size = (480, 640) # real
+# original_size = (240, 320)  # sim
 
 out_size = (256, 256)
 crop_ratio = 0.95
@@ -121,10 +121,13 @@ def handle_request():
             samples = logs["samples"]
             samples = tensor2img(samples)
 
-            imageio.imsave(os.path.join("tmp", f"sample.jpg"), samples[0])
+            # imageio.imsave(os.path.join("tmp", f"sample.jpg"), samples[0])
+            xc =  batch["random_image"] #(1, 256, 256, 3)
+            xc_image = tensor2img(xc, transpose=False)  #(1, 256, 256, 3)
 
             response = dict(
-                samples=samples.tolist()
+                samples=samples.tolist(),
+                xc_image=xc_image.tolist()
             )
 
             return jsonify(response)
@@ -135,8 +138,8 @@ def handle_request():
 
 
 if __name__ == "__main__":
-    # app.run(host="localhost", port="9966")
-    app.run(host="0.0.0.0", port="9977")
+    app.run(host="localhost", port="9966")
+    # app.run(host="0.0.0.0", port="9977")
 
     # import requests
     # paths = ["obs.jpg"]
