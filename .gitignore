@@ -16,3 +16,4 @@ try*
 *.json
 *.ckpt
 *.txt
+data_*

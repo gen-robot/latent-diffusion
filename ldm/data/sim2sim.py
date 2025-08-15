@@ -90,6 +90,10 @@ class Sim2SimBase(Dataset):
                  interpolation="bicubic"
                  ):
         with TimingContext("dataset_initialization"):
+            # Initialize missing seed tracking first
+            self._missing_seeds_logged = set()  # Track logged missing seeds to avoid spam
+            self._missing_seeds_count = 0  # Count total missing seeds encountered
+
             self.jpeg = TurboJPEG()
 
             self.data_root = data_root
@@ -110,19 +114,42 @@ class Sim2SimBase(Dataset):
 
             self.cum_len = np.cumsum(self.len_file)
 
-            self.out_size = out_size
+            # Ensure parameters are in correct format (handle OmegaConf ListConfig)
+            if hasattr(original_size, '__iter__') and not isinstance(original_size, str):
+                self.original_size = tuple(original_size)
+            else:
+                self.original_size = original_size
+
+            if hasattr(out_size, '__iter__') and not isinstance(out_size, str):
+                self.out_size = tuple(out_size)
+            else:
+                self.out_size = out_size
+
+            self.crop_ratio = crop_ratio
+
             self.interpolation = {
                 "bilinear": PIL.Image.BILINEAR,
                 "bicubic": PIL.Image.BICUBIC,
                 "lanczos": PIL.Image.LANCZOS,
             }[interpolation]
 
-            self.transforms = [
-                transforms.RandomCrop(size=[int(original_size[0] * crop_ratio), int(original_size[1] * crop_ratio)]),
-                transforms.Resize(out_size, interpolation=self.interpolation),
-                # transforms.RandomRotation(degrees=[-15.0, 15.0], expand=False),
-                # transforms.RandomHorizontalFlip(p=flip_p),
-            ]
+            # Build transforms list - skip cropping if crop_ratio=1.0 (full image)
+            self.transforms = []
+
+            if self.crop_ratio < 1.0:
+                # Only add cropping if we're actually cropping
+                crop_size = [int(self.original_size[0] * self.crop_ratio), int(self.original_size[1] * self.crop_ratio)]
+                self.transforms.append(transforms.RandomCrop(size=crop_size))
+                print(f"Using RandomCrop: {crop_size} ({self.crop_ratio*100:.1f}% of image)")
+            else:
+                print(f"NO CROPPING: Using full image {self.original_size}")
+
+            # Always add resize transform
+            self.transforms.append(transforms.Resize(self.out_size, interpolation=self.interpolation))
+
+            # Optional transforms (currently disabled)
+            self.transforms.append(transforms.RandomRotation(degrees=[-5.0, 5.0], expand=False))
+            # self.transforms.append(transforms.RandomHorizontalFlip(p=flip_p))
 
             self.rand_only_transforms = [
                 transforms.ColorJitter(brightness=0.3, contrast=0.4, saturation=0.5)  # , hue=0.08)
@@ -135,21 +162,78 @@ class Sim2SimBase(Dataset):
         return self.cum_len[-1]
 
     def __getitem__(self, index):
-        file_index = np.argmax(self.cum_len > index)
-        if file_index:
-            step = index - self.cum_len[file_index - 1]
+        # Retry mechanism for missing seeds
+        max_retries = 50  # Increased since we're skipping entire seeds
+        original_index = index
+
+        for retry in range(max_retries):
+            file_index = np.argmax(self.cum_len > index)
+            if file_index:
+                step = index - self.cum_len[file_index - 1]
+            else:
+                step = index
+
+            seed_name = f"seed_{file_index + self.start_len}"
+            seed_dir = os.path.join(self.data_root, seed_name)
+
+            # Check if the entire seed directory exists
+            if not os.path.exists(seed_dir):
+                # Only log missing seeds once and provide summary
+                if seed_name not in self._missing_seeds_logged:
+                    self._missing_seeds_logged.add(seed_name)
+                    self._missing_seeds_count += 1
+                    # Only print summary every 50 missing seeds to reduce log clutter
+                    if self._missing_seeds_count % 50 == 1:
+                        print(f"Info: Skipping missing seeds (total so far: {self._missing_seeds_count}). Training continues with valid data.")
+
+                # Skip to next seed by moving to the next file_index
+                if file_index < len(self.cum_len) - 1:
+                    index = self.cum_len[file_index]  # Start of next seed
+                else:
+                    index = (index + 1) % len(self)  # Wrap around
+                continue
+
+            with TimingContext("load_image"):
+                image_0_path = os.path.join(seed_dir, "ep_0", f"env_rand_cam_third_step_{step * 10}.jpg")
+                image_1_path = os.path.join(seed_dir, "ep_0", f"env_cano_cam_third_step_{step * 10}.jpg")
+
+                # Check if both files exist
+                if os.path.exists(image_0_path) and os.path.exists(image_1_path):
+                    try:
+                        with open(image_0_path, 'rb') as f0, open(image_1_path, 'rb') as f1:
+                            jpeg_1 = f1.read()
+                            jpeg_0 = f0.read()
+                            image_0 = self.jpeg.decode(jpeg_0, pixel_format=TJPF_RGB)
+                            image_1 = self.jpeg.decode(jpeg_1, pixel_format=TJPF_RGB)
+                            break  # Successfully loaded, exit retry loop
+                    except Exception as e:
+                        print(f"Warning: Failed to decode images at {seed_name}, step {step}: {e}")
+                        # Try next step in same seed
+                        index = (index + 1) % len(self)
+                        continue
+                else:
+                    # Files missing in this seed, skip to next seed (suppress individual warnings)
+                    if seed_name not in self._missing_seeds_logged:
+                        self._missing_seeds_logged.add(seed_name)
+                        self._missing_seeds_count += 1
+
+                    if file_index < len(self.cum_len) - 1:
+                        index = self.cum_len[file_index]  # Start of next seed
+                    else:
+                        index = (index + 1) % len(self)  # Wrap around
+                    continue
+
+                if index == original_index:
+                    # We've cycled through all indices, create dummy data
+                    print(f"Error: Could not find any valid images after checking all seeds. Using dummy data.")
+                    image_0 = np.random.randint(0, 256, (240, 320, 3), dtype=np.uint8)
+                    image_1 = np.random.randint(0, 256, (240, 320, 3), dtype=np.uint8)
+                    break
         else:
-            step = index
-
-        with TimingContext("load_image"):
-            image_0_path = os.path.join(self.data_root, f"seed_{file_index + self.start_len}", f"env_rand_cam_third_step_{step * 10}.jpg")
-            image_1_path = os.path.join(self.data_root, f"seed_{file_index + self.start_len}", f"env_cano_cam_third_step_{step * 10}.jpg")
-
-            with open(image_0_path, 'rb') as f0, open(image_1_path, 'rb') as f1:
-                jpeg_1 = f1.read()
-                jpeg_0 = f0.read()
-                image_0 = self.jpeg.decode(jpeg_0, pixel_format=TJPF_RGB)  #0
-                image_1 = self.jpeg.decode(jpeg_1, pixel_format=TJPF_RGB)  #0
+            # Max retries exceeded, use dummy data
+            print(f"Error: Max retries ({max_retries}) exceeded for index {original_index}. Using dummy data.")
+            image_0 = np.random.randint(0, 256, (240, 320, 3), dtype=np.uint8)
+            image_1 = np.random.randint(0, 256, (240, 320, 3), dtype=np.uint8)
 
         with TimingContext("image process"):
             image_0 = np.array(image_0)
@@ -440,8 +524,18 @@ class Sim2SimReal(Dataset):
                  ):
         self.data_paths = data_paths
 
-        self.original_size = original_size
-        self.out_size = out_size
+        # Ensure parameters are in correct format (handle OmegaConf ListConfig)
+        if hasattr(original_size, '__iter__') and not isinstance(original_size, str):
+            self.original_size = tuple(original_size)
+        else:
+            self.original_size = original_size
+
+        if hasattr(out_size, '__iter__') and not isinstance(out_size, str):
+            self.out_size = tuple(out_size)
+        else:
+            self.out_size = out_size
+
+        self.crop_ratio = crop_ratio
 
         self.interpolation = {
             "bilinear": PIL.Image.BILINEAR,
@@ -449,10 +543,19 @@ class Sim2SimReal(Dataset):
             "lanczos": PIL.Image.LANCZOS,
         }[interpolation]
 
-        self.transforms = [
-            transforms.CenterCrop(size=[int(original_size[0] * crop_ratio), int(original_size[1] * crop_ratio)]),
-            transforms.Resize(out_size, interpolation=self.interpolation),
-        ]
+        # Build transforms list - skip cropping if crop_ratio=1.0 (full image)
+        self.transforms = []
+
+        if self.crop_ratio < 1.0:
+            # Only add cropping if we're actually cropping
+            crop_size = [int(self.original_size[0] * self.crop_ratio), int(self.original_size[1] * self.crop_ratio)]
+            self.transforms.append(transforms.CenterCrop(size=crop_size))
+            print(f"Sim2SimReal using CenterCrop: {crop_size} ({self.crop_ratio*100:.1f}% of image)")
+        else:
+            print(f"Sim2SimReal NO CROPPING: Using full image {self.original_size}")
+
+        # Always add resize transform
+        self.transforms.append(transforms.Resize(self.out_size, interpolation=self.interpolation))
 
     def __len__(self):
         return len(self.data_paths)

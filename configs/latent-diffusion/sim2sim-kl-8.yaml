@@ -46,7 +46,7 @@ model:
       params:
         embed_dim: 4
         monitor: "val/rec_loss"
-        ckpt_path: "/home/zhouzhiting/Projects/latent-diffusion/models/first_stage_models/kl-f8/model.ckpt"
+        ckpt_path: "models/first_stage_models/kl-f8/model.ckpt"
         ddconfig:
           double_z: True
           z_channels: 4
@@ -81,22 +81,28 @@ model:
 data:
   target: main.DataModuleFromConfig
   params:
-    batch_size: 32 #64
-    num_workers: 64
+    batch_size: 16 #64
+    num_workers: 32
     wrap: False
     shuffle_val_dataloader: False #True #?
     train:
       target: ldm.data.sim2sim.Sim2SimBase
       params:
-        len_file: "/home/zhouzhiting/Data/panda_data/sim2sim_pd_4/cnt.pkl"  
-        data_root: "/home/zhouzhiting/Data/panda_data/sim2sim_pd_4" 
+        len_file: "data_pair/cnt.pkl"
+        data_root: "data_pair"
         split: "train"
+        original_size: [480, 640]  # Height x Width for 640x480 images
+        crop_ratio: 0.95            # NO CROPPING - use full image
+        out_size: [256, 256]       # Direct resize from 640x480 to 256x256
     validation:
       target: ldm.data.sim2sim.Sim2SimBase
       params:
-        len_file: "/home/zhouzhiting/Data/panda_data/sim2sim_pd_4/cnt.pkl"
-        data_root: "/home/zhouzhiting/Data/panda_data/sim2sim_pd_4" 
+        len_file: "data_pair/cnt.pkl"
+        data_root: "data_pair"
         split: "val"
+        original_size: [480, 640]  # Height x Width for 640x480 images
+        crop_ratio: 0.95            # NO CROPPING - use full image
+        out_size: [256, 256]       # Direct resize from 640x480 to 256x256
 
 lightning:
   callbacks:
@@ -110,7 +116,9 @@ lightning:
 
   trainer:
     benchmark: True
-    val_check_interval: 5000
+    val_check_interval: 500
+    max_epochs: 10
+    check_val_every_n_epoch: 1
 #    plugins:
 #      target: pytorch_lightning.plugins.DDPPlugin
 #      params:

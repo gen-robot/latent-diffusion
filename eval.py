@@ -125,236 +125,391 @@ def get_parser(**parser_kwargs):
     return parser
 
 
-if __name__ == "__main__":
-    # custom parser to specify config files, train, test and debug mode,
-    # postfix, resume.
-    # `--key value` arguments are interpreted as arguments to the trainer.
-    # `nested.key=value` arguments are interpreted as config parameters.
-    # configs are merged from left-to-right followed by command line parameters.
+# Configuration comments moved from main block
 
-    # model:
-    #   base_learning_rate: float
-    #   target: path to lightning module
-    #   params:
-    #       key: value
-    # data:
-    #   target: main.DataModuleFromConfig
-    #   params:
-    #      batch_size: int
-    #      wrap: bool
-    #      train:
-    #          target: path to train dataset
-    #          params:
-    #              key: value
-    #      validation:
-    #          target: path to validation dataset
-    #          params:
-    #              key: value
-    #      test:
-    #          target: path to test dataset
-    #          params:
-    #              key: value
-    # lightning: (optional, has sane defaults and can be specified on cmdline)
-    #   trainer:
-    #       additional arguments to trainer
-    #   logger:
-    #       logger to instantiate
-    #   modelcheckpoint:
-    #       modelcheckpoint to instantiate
-    #   callbacks:
-    #       callback1:
-    #           target: importpath
-    #           params:
-    #               key: value
+def generate_real_to_canonical_comparisons(model, real_images_dir, output_dir="tmp/real", sample_every=5):
+    """
+    Generate canonical images from real images using the trained sim-to-sim model.
 
-    now = datetime.datetime.now().strftime("%Y-%m-%dT%H-%M-%S")
+    Args:
+        model: Loaded latent diffusion model
+        real_images_dir: Directory containing real images
+        output_dir: Output directory for results
+        sample_every: Process every Nth image (default: 5)
+    """
+    import glob
+    import datetime
+    import cv2
+    from torchvision import transforms
 
-    # add cwd for convenience and to make classes in this file available when
-    # running as `python main.py`
-    # (in particular `main.DataModuleFromConfig`)
-    sys.path.append(os.getcwd())
+    print(f"Processing real images from: {real_images_dir}")
 
-    parser = get_parser()
-    parser = Trainer.add_argparse_args(parser)
+    # Get all image files and sample every Nth
+    image_files = sorted(glob.glob(os.path.join(real_images_dir, "*.jpg")))
+    if not image_files:
+        image_files = sorted(glob.glob(os.path.join(real_images_dir, "*.png")))
 
-    opt, unknown = parser.parse_known_args()
-    if opt.name and opt.resume:
-        raise ValueError(
-            "-n/--name and -r/--resume cannot be specified both."
-            "If you want to resume training in a new log folder, "
-            "use -n/--name in combination with --resume_from_checkpoint"
-        )
-    if opt.resume:
-        if not os.path.exists(opt.resume):
-            raise ValueError("Cannot find {}".format(opt.resume))
-        if os.path.isfile(opt.resume):
-            paths = opt.resume.split("/")
-            # idx = len(paths)-paths[::-1].index("logs")+1
-            # logdir = "/".join(paths[:idx])
-            logdir = "/".join(paths[:-2])
-            ckpt = opt.resume
-        else:
-            assert os.path.isdir(opt.resume), opt.resume
-            logdir = opt.resume.rstrip("/")
-            ckpt = os.path.join(logdir, "checkpoints", "last.ckpt")
+    sampled_files = image_files[::sample_every]
+    print(f"Found {len(image_files)} images, processing {len(sampled_files)} (every {sample_every}th)")
 
-        opt.resume_from_checkpoint = ckpt
-        base_configs = sorted(glob.glob(os.path.join(logdir, "configs/*.yaml")))
-        opt.base = base_configs + opt.base
-        _tmp = logdir.split("/")
-        nowname = _tmp[-1]
-    else:
-        if opt.name:
-            name = "_" + opt.name
-        elif opt.base:
-            cfg_fname = os.path.split(opt.base[0])[-1]
-            cfg_name = os.path.splitext(cfg_fname)[0]
-            name = "_" + cfg_name
-        else:
-            name = ""
-        nowname = now + name + opt.postfix
-        logdir = os.path.join(opt.logdir, nowname)
+    if not sampled_files:
+        print("No images found!")
+        return
 
-    ckptdir = os.path.join(logdir, "checkpoints")
-    cfgdir = os.path.join(logdir, "configs")
-    seed_everything(opt.seed)
-
-    ###
-    configs = [OmegaConf.load(cfg) for cfg in opt.base]
-    cli = OmegaConf.from_dotlist(unknown)
-    config = OmegaConf.merge(*configs, cli)
-
-    model = instantiate_from_config(config.model)
-    model = model.load_from_checkpoint(opt.resume_from_checkpoint, **config.model.params)
-
-    # for param in model.parameters():
-    #     param.requires_grad = False
-
-    use_fp16 = True
-    # dtype = torch.bfloat16
-    dtype = torch.float16
-    if use_fp16:
-        model.model.diffusion_model.dtype = dtype
-        model.to(dtype)
-
-    # model = torch.compile(model, mode="max-autotune", fullgraph=True)
-    # model._log_images = torch.compile(model._log_images)
-    # model.model.diffusion_model = torch.compile(model.model.diffusion_model, mode="max-autotune", fullgraph=True)
-    # print(type(model))
-    # exit()
-
-    model.cuda()
-    model.eval()
-
-    real = True
-    # real = False
-    save_result = True
-    N = 1
-    num_batch = 20
-    ddim_steps = 20
-
-    print("start eval")
-    if real:
-        paths = ["%04d.jpg" % j for j in range(128)]
-        # data_paths = [os.path.join(data_root, path) for path in paths]
-        data_paths = [
-            # "/home/zhouzhiting/Data/panda_data/sim2sim_pd_1/seed_0/env_rand_cam_third_step_10.jpg",
-            # "/home/zhouzhiting/Data/panda_data/sim2sim_pd_1/seed_0/env_rand_cam_third_step_20.jpg",
-            # "/home/zhouzhiting/Data/panda_data/sim2sim_pd_1/seed_0/env_rand_cam_third_step_30.jpg"
-            "/home/zhouzhiting/Projects/latent-diffusion/tmp/real/tmp4.jpg",
-        ]
-        dataset = Sim2SimReal(
-            data_paths=data_paths,
-            original_size=(480, 640),
-            crop_ratio=60 / 70 * 0.95
-        )
-        eval_dataloader = DataLoader(dataset, batch_size=N, shuffle=False, drop_last=False)
-    else:
-        data = instantiate_from_config(config.data)
-        data.prepare_data()
-        data.setup()
-        # eval_dataloader = data.val_dataloader()
-        eval_dataloader = data.train_dataloader()
-
+    # Create output directory
     now = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    if save_result:
-        save_root = os.path.join("tmp", "real" if real else "sim", now,
-                             f"ddim_{ddim_steps}" + ("_fp16" if use_fp16 else "") + ("_b" if dtype == torch.bfloat16 else ""))
-        os.makedirs(save_root, exist_ok=True)
+    save_root = os.path.join(output_dir, now, "real_to_canonical")
+    os.makedirs(save_root, exist_ok=True)
 
-    t_list = []
+    # Load a dummy canonical image from simulation dataset for model input
+    dummy_canonical = np.zeros((256, 256, 3), dtype=np.uint8)  # Black dummy image
 
-    for batch_idx, batch in enumerate(eval_dataloader):
-        if batch_idx >= num_batch:
-            avg_time = np.mean(t_list[1:])
-            print(avg_time)
-            if save_result:
-                f = open(os.path.join(save_root, "time.txt"), "w")
-                f.write(str(avg_time) + "\n")
-            exit()
-        # cano_batch = batch["canonical_image"]  # (b, 256, 256, 3)
-        # rand_batch = batch["random_image"]  # (b, 256, 256, 3)
-        # z, c, x, xrec = model.get_input(batch, "canonical_image", return_first_stage_outputs=True,
-        #                          force_c_encode=True, bs=4)
-        # print(z.shape, c.shape)
-        # batch = batch[:8]
-        # batch = {k: v.half() for k, v in batch.items()}
-        # print([v.dtype for v in batch.values()])
+    # Image preprocessing transforms (match Sim2SimBase exactly)
+    from torchvision import transforms as T
+    import PIL
 
-        eta = 1
-        start = time.time()
-        # logs = model.log_images(batch, N=N, ddim_eta=eta, inpaint=False, quantize_denoised=False,
-        #                         plot_denoise_rows=False, ddim_steps=20,
-        #                         plot_progressive_rows=False, plot_diffusion_rows=False)
-        if use_fp16:
-            logs = model.log_images_(batch, N=N, ddim_eta=eta, ddim_steps=ddim_steps, dtype=dtype)
+    # MATCH TRAINING SETUP: crop_ratio=0.95 + rotation
+    # Training config uses: original_size=(480, 640), crop_ratio=0.95, rotation=[-5.0, 5.0]
+    # This results in CenterCrop + Resize + Rotation
+
+    print("=== MATCHING TRAINING PREPROCESSING ===")
+    print("Training config: crop_ratio=0.95 + rotation [-5.0, 5.0]")
+
+    # Calculate crop size to match training
+    original_size = (480, 640)  # Height x Width format
+    crop_ratio = 0.95  # Match training config
+    crop_h = int(original_size[0] * crop_ratio)  # 480 * 0.95 = 456
+    crop_w = int(original_size[1] * crop_ratio)  # 640 * 0.95 = 608
+
+    print(f"Crop size: ({crop_h}, {crop_w})")
+    print(f"Image coverage: {crop_ratio*100:.1f}% of original image")
+
+    # Match training transforms: CenterCrop + Resize (skip rotation for deterministic eval)
+    torch_transforms = [
+        T.CenterCrop(size=(crop_h, crop_w)),  # (456, 608) - match training crop
+        T.Resize((256, 256), interpolation=PIL.Image.BICUBIC),  # Same resize as training
+        # Note: Skipping rotation for evaluation to ensure deterministic results
+    ]
+
+    print(f"Evaluation preprocessing: CenterCrop{(crop_h, crop_w)} -> Resize(256, 256)")
+    print("✅ Matching training preprocessing (without rotation for consistency)")
+
+    def preprocess_image(img_array):
+        """Preprocess image exactly like Sim2SimBase dataset"""
+        # Convert numpy array to torch tensor and rearrange to CHW
+        img_tensor = torch.from_numpy(img_array)  # (h, w, c)
+        img_tensor = torch.einsum('h w c -> c h w', img_tensor)  # (c, h, w)
+
+        # Apply the exact same transforms as training
+        for transform in torch_transforms:
+            img_tensor = transform(img_tensor)
+
+        # Convert back to HWC and normalize to [-1, 1]
+        img_tensor = torch.einsum('c h w -> h w c', img_tensor)  # (h, w, c)
+        img_normalized = (img_tensor / 127.5 - 1.0).float().numpy()
+
+        return img_normalized
+
+    def tensor2img(tensor):
+        """Convert tensor to image array"""
+        img = torch.clamp(tensor, -1., 1.).detach().float().cpu()
+        img = ((img + 1) * 127.5).numpy().transpose(1, 2, 0)  # (c, h, w) -> (h, w, c)
+        img = np.clip(0, 255, np.round(img)).astype(np.uint8)
+        return img
+
+    # Process each image
+    for idx, img_path in enumerate(sampled_files):
+        try:
+            # Load and preprocess real image
+            real_img = Image.open(img_path).convert('RGB')
+            real_img_array = np.array(real_img)
+
+            # Preprocess exactly like simulation dataset
+            real_img_processed = preprocess_image(real_img_array)
+            dummy_img_processed = preprocess_image(dummy_canonical)
+
+            # Create batch (model expects both random_image and canonical_image as numpy arrays)
+            batch = {
+                "random_image": real_img_processed[np.newaxis, ...],  # Add batch dimension
+                "canonical_image": dummy_img_processed[np.newaxis, ...]  # Add batch dimension
+            }
+
+            # Convert numpy arrays to tensors for model input (keep HWC format)
+            batch_tensors = {}
+            for key, value in batch.items():
+                # Convert HWC numpy to HWC tensor (model expects HWC and converts internally)
+                tensor = torch.from_numpy(value).float()  # (batch, h, w, c)
+                batch_tensors[key] = tensor
+
+            # Generate canonical image
+            with torch.no_grad():
+                logs = model.log_images_(batch_tensors, N=1, ddim_eta=1, ddim_steps=20, dtype=torch.float16)
+
+            # Extract generated image
+            generated_tensor = logs["samples"][0]  # First (and only) sample
+            generated_img = tensor2img(generated_tensor)
+
+            # Resize real image to match generated image size for comparison
+            real_img_resized_for_comparison = cv2.resize(real_img_array, (256, 256), interpolation=cv2.INTER_CUBIC)
+
+            # Create side-by-side comparison
+            gap = np.ones((256, 5, 3), dtype=np.uint8) * 255  # White gap
+            comparison = np.concatenate([real_img_resized_for_comparison, gap, generated_img], axis=1)
+
+            # Add labels
+            import cv2
+            labeled_comparison = comparison.copy()
+            font = cv2.FONT_HERSHEY_SIMPLEX
+            font_scale = 0.6
+            color = (255, 255, 255)  # White text
+            thickness = 2
+
+            cv2.putText(labeled_comparison, "Real Image", (10, 25), font, font_scale, color, thickness)
+            cv2.putText(labeled_comparison, "Generated Canonical", (266, 25), font, font_scale, color, thickness)
+
+            # Save comparison
+            img_name = os.path.basename(img_path).split('.')[0]
+            output_path = os.path.join(save_root, f"real_to_canonical_{img_name}.jpg")
+            imageio.imsave(output_path, labeled_comparison)
+
+            if (idx + 1) % 10 == 0:
+                print(f"Processed {idx + 1}/{len(sampled_files)} images")
+
+        except Exception as e:
+            print(f"Error processing {img_path}: {e}")
+            continue
+
+    print(f"✅ Completed! Results saved in: {save_root}")
+    print(f"Processed {len(sampled_files)} images from {real_images_dir}")
+
+
+def generate_sim_rand_to_cano_comparisons(model, data_root="data_pair", output_dir="tmp/sim", sample_every=10, max_samples=100):
+    """
+    Generate canonical images from simulation randomized images using the trained sim-to-sim model.
+    Creates 3-way comparison: Rand Image | Generated Cano | Ground Truth Cano
+
+    Args:
+        model: Loaded latent diffusion model
+        data_root: Root directory containing simulation data pairs
+        output_dir: Output directory for results
+        sample_every: Process every Nth image pair (default: 10)
+        max_samples: Maximum number of samples to process (default: 100)
+    """
+    import datetime
+    import cv2
+    from ldm.data.sim2sim import Sim2SimBase
+
+    print(f"Processing simulation data from: {data_root}")
+
+    # Load the dataset to get proper preprocessing
+    len_file = os.path.join(data_root, "cnt.pkl")
+    if not os.path.exists(len_file):
+        print(f"Error: cnt.pkl not found at {len_file}")
+        return
+
+    # Create dataset instance to use same preprocessing as training
+    dataset = Sim2SimBase(
+        len_file=len_file,
+        data_root=data_root,
+        split="val",  # Use validation split for evaluation
+        original_size=[480, 640],
+        crop_ratio=0.95,
+        out_size=[256, 256]
+    )
+
+    print(f"Dataset loaded with {len(dataset)} samples")
+
+    # Sample indices
+    total_samples = min(len(dataset), max_samples)
+    indices = list(range(0, len(dataset), sample_every))[:total_samples]
+    print(f"Processing {len(indices)} samples (every {sample_every}th, max {max_samples})")
+
+    # Create output directory
+    now = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    save_root = os.path.join(output_dir, now, "sim_rand_to_cano")
+    os.makedirs(save_root, exist_ok=True)
+
+    def tensor2img(tensor):
+        """Convert tensor to image array"""
+        img = torch.clamp(tensor, -1., 1.).detach().float().cpu()
+        img = ((img + 1) * 127.5).numpy().transpose(1, 2, 0)  # (c, h, w) -> (h, w, c)
+        img = np.clip(0, 255, np.round(img)).astype(np.uint8)
+        return img
+
+    def numpy2img(img_array):
+        """Convert normalized numpy array [-1, 1] to image array [0, 255]"""
+        img = np.clip(img_array, -1., 1.)
+        img = ((img + 1) * 127.5).astype(np.uint8)
+        return img
+
+    # Process each sample
+    for idx, data_idx in enumerate(indices):
+        try:
+            # Get data sample (already preprocessed by dataset)
+            sample = dataset[data_idx]
+            rand_img_normalized = sample["random_image"]  # Shape: (H, W, C), range [-1, 1]
+            cano_gt_normalized = sample["canonical_image"]  # Shape: (H, W, C), range [-1, 1]
+
+            # Convert to images for display
+            rand_img = numpy2img(rand_img_normalized)
+            cano_gt_img = numpy2img(cano_gt_normalized)
+
+            # Create batch for model input (add batch dimension)
+            batch = {
+                "random_image": rand_img_normalized[np.newaxis, ...],  # (1, H, W, C)
+                "canonical_image": cano_gt_normalized[np.newaxis, ...]  # (1, H, W, C)
+            }
+
+            # Convert to tensors for model
+            batch_tensors = {}
+            for key, value in batch.items():
+                tensor = torch.from_numpy(value).float()
+                batch_tensors[key] = tensor
+
+            # Generate canonical image using the model
+            with torch.no_grad():
+                logs = model.log_images_(batch_tensors, N=1, ddim_eta=1, ddim_steps=20, dtype=torch.float16)
+
+            # Extract generated image
+            generated_tensor = logs["samples"][0]  # First (and only) sample
+            generated_cano_img = tensor2img(generated_tensor)
+
+            # Create 3-way comparison: Rand | Generated Cano | Ground Truth Cano
+            gap = np.ones((256, 5, 3), dtype=np.uint8) * 255  # White gap
+            comparison = np.concatenate([
+                rand_img, gap,
+                generated_cano_img, gap,
+                cano_gt_img
+            ], axis=1)
+
+            # Add labels
+            labeled_comparison = comparison.copy()
+            font = cv2.FONT_HERSHEY_SIMPLEX
+            font_scale = 0.5
+            color = (0, 0, 0)  # Black text
+            thickness = 1
+
+            cv2.putText(labeled_comparison, "Rand Sim", (10, 15), font, font_scale, color, thickness)
+            cv2.putText(labeled_comparison, "Generated Cano", (271, 15), font, font_scale, color, thickness)
+            cv2.putText(labeled_comparison, "Ground Truth Cano", (532, 15), font, font_scale, color, thickness)
+
+            # Save comparison
+            output_path = os.path.join(save_root, f"sim_comparison_{data_idx:06d}.jpg")
+            imageio.imsave(output_path, labeled_comparison)
+
+            if (idx + 1) % 10 == 0:
+                print(f"Processed {idx + 1}/{len(indices)} samples")
+
+        except Exception as e:
+            print(f"Error processing sample {data_idx}: {e}")
+            continue
+
+    print(f"✅ Completed! Results saved in: {save_root}")
+    print(f"Processed {len(indices)} simulation samples from {data_root}")
+
+
+def main():
+    """Main evaluation function for simulation dataset"""
+    # Parse arguments for simulation evaluation
+    parser = get_parser()
+    parser.add_argument(
+        "--sim-eval",
+        action="store_true",
+        help="Run simulation rand to cano evaluation"
+    )
+    parser.add_argument(
+        "--data-root",
+        type=str,
+        default="data_pair",
+        help="Root directory containing simulation data pairs"
+    )
+    parser.add_argument(
+        "--sample-every",
+        type=int,
+        default=10,
+        help="Process every Nth sample"
+    )
+    parser.add_argument(
+        "--max-samples",
+        type=int,
+        default=100,
+        help="Maximum number of samples to process"
+    )
+
+    opt, _ = parser.parse_known_args()
+
+    if opt.sim_eval:
+        # Load model for simulation evaluation
+        if not opt.resume:
+            print("Error: --resume checkpoint path is required for simulation evaluation")
+            return
+
+        checkpoint_path = opt.resume
+
+        # Load model
+        config_path = os.path.join(os.path.dirname(checkpoint_path), "..", "configs")
+        config_files = [f for f in os.listdir(config_path) if f.endswith('.yaml')]
+        if config_files:
+            config = OmegaConf.load(os.path.join(config_path, config_files[0]))
+            model = instantiate_from_config(config.model)
+            model = model.load_from_checkpoint(checkpoint_path, **config.model.params)
+
+            # Setup model for inference
+            use_fp16 = True
+            dtype = torch.float16
+            if use_fp16:
+                model.model.diffusion_model.dtype = dtype
+                model.to(dtype)
+
+            model.cuda()
+            model.eval()
+
+            # Run simulation evaluation
+            generate_sim_rand_to_cano_comparisons(
+                model,
+                data_root=opt.data_root,
+                sample_every=opt.sample_every,
+                max_samples=opt.max_samples
+            )
         else:
-            logs = model.log_images(batch, N=N, ddim_eta=eta, inpaint=False, quantize_denoised=False,
-                                    plot_denoise_rows=False, ddim_steps=ddim_steps,
-                                    plot_progressive_rows=False, plot_diffusion_rows=False)
-        end = time.time()
-        print(end - start)
-        t_list.append(end - start)
-
-        zs = logs["z_samples"]
-        s = logs["samples"]
-        x = logs["inputs"]
-        # xrec = logs["reconstruction"]
-        xc = batch["random_image"][:N]
-
-        # print(zs.shape, s.shape)
-        # d01 = ((z - zs) ** 2).mean()
-        # d00 = (((z[0] - z[1]) ** 2).mean() + ((z[0] - z[1]) ** 2).mean() + ((z[0] - z[2]) ** 2).mean()) / 3
-        # d11 = (((zs[0] - zs[1]) ** 2).mean() + ((zs[0] - zs[1]) ** 2).mean() + ((zs[0] - zs[2]) ** 2).mean()) / 3
-        # print(d00, d11, d01)
-        # print(logs.keys())
-        # print(x.shape, xrec.shape, s.shape, zs.shape, xc.shape)
+            print("Could not find config file!")
+    else:
+        print("Use --sim-eval flag to run simulation evaluation")
+        print("Example: python eval.py --sim-eval --resume path/to/checkpoint.ckpt")
 
 
-        def tensor2img(tensor, transpose=True):
-            img = torch.clamp(tensor, -1., 1.).detach().float().cpu()
-            img = ((img + 1) * 127.5).numpy()
-            if transpose:
-                img = img.transpose(1, 2, 0)  # (c, h, w) -> (h, w, c)
-            img = np.clip(0, 255, np.round(img)).astype(np.uint8)
-            return img
+def run_real_image_processing():
+    """Process real images to generate canonical versions"""
+    real_images_dir = "/nvme_data/wangyukun/homebot-main/data_raw_converted/pick_grape/episode_50/cam_1"
+    #checkpoint_path = "logs/2025-08-11T14-09-32_sim2sim-kl-8/checkpoints/epoch=000005.ckpt" 
+    checkpoint_path = "logs/2025-08-11T14-09-32_sim2sim-kl-8/checkpoints/last.ckpt"
+
+    # Load model
+    config_path = os.path.join(os.path.dirname(checkpoint_path), "..", "configs")
+    config_files = [f for f in os.listdir(config_path) if f.endswith('.yaml')]
+    if config_files:
+        config = OmegaConf.load(os.path.join(config_path, config_files[0]))
+        model = instantiate_from_config(config.model)
+        model = model.load_from_checkpoint(checkpoint_path, **config.model.params)
+
+        # Setup model for inference
+        use_fp16 = True
+        dtype = torch.float16
+        if use_fp16:
+            model.model.diffusion_model.dtype = dtype
+            model.to(dtype)
+
+        model.cuda()
+        model.eval()
+
+        # Run real image processing
+        generate_real_to_canonical_comparisons(model, real_images_dir)
+    else:
+        print("Could not find config file!")
 
 
-        for i in range(N):
-            xi = tensor2img(x[i])
-            # xreci = tensor2img(xrec[i])
-            si = tensor2img(s[i])
-            xci = tensor2img(xc[i], transpose=False)
-            gap = np.ones((256, 2, 3), dtype=np.uint8) * 255
-            if real:
-                cat_i = np.concatenate([xci, gap, si], axis=1)
-            else:
-                cat_i = np.concatenate([xci, gap, si, gap, xi], axis=1)
-                if save_result:
-                    imageio.imsave(os.path.join(save_root, f"x_{batch_idx}_{i}.jpg"), xi)
-                    # imageio.imsave(os.path.join(save_root, f"xrec_{batch_idx}_{i}.jpg"), xreci)
-
-            if save_result:
-                imageio.imsave(os.path.join(save_root, f"s_{batch_idx}_{i}.jpg"), si)
-                imageio.imsave(os.path.join(save_root, f"xc_{batch_idx}_{i}.jpg"), xci)
-                imageio.imsave(os.path.join(save_root, f"cat_{batch_idx}_{i}.jpg"), cat_i)
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and "--real-images" in sys.argv:
+        run_real_image_processing()
+    else:
+        main()
