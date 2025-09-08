@@ -6,21 +6,12 @@
 echo "=== Starting Sim2Sim Latent Diffusion Training ==="
 echo "Training Configuration:"
 echo "  - Model: LatentDiffusion with KL-f8 autoencoder"
-echo "  - Dataset: 192,391 training samples, 1,922 validation samples"
-echo "  - Batch size: 32"
-echo "  - Epochs: 5"
-echo "  - GPU: 1"
-echo "  - Validation every 1000 steps"
 echo ""
 
-# Activate conda environment
-echo "Activating ldm environment..."
-source /nvme_data/wangyukun/miniconda3/etc/profile.d/conda.sh
-conda activate ldm
 
 # Set environment variables
 export WANDB_MODE=offline
-export CUDA_VISIBLE_DEVICES=7
+export CUDA_VISIBLE_DEVICES=3
 
 # Start training
 echo "Starting training..."

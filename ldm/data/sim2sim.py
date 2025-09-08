@@ -126,6 +126,7 @@ class Sim2SimBase(Dataset):
                 self.out_size = out_size
 
             self.crop_ratio = crop_ratio
+            self.split = split
 
             self.interpolation = {
                 "bilinear": PIL.Image.BILINEAR,
@@ -139,19 +140,22 @@ class Sim2SimBase(Dataset):
             if self.crop_ratio < 1.0:
                 # Only add cropping if we're actually cropping
                 crop_size = [int(self.original_size[0] * self.crop_ratio), int(self.original_size[1] * self.crop_ratio)]
-                self.transforms.append(transforms.RandomCrop(size=crop_size))
-                print(f"Using RandomCrop: {crop_size} ({self.crop_ratio*100:.1f}% of image)")
+                if self.split == "train":
+                    self.transforms.append(transforms.RandomCrop(size=crop_size))
+                    print(f"Using RandomCrop (train): {crop_size} ({self.crop_ratio*100:.1f}% of image)")
+                else:
+                    self.transforms.append(transforms.CenterCrop(size=crop_size))
+                    print(f"Using CenterCrop (val/test): {crop_size} ({self.crop_ratio*100:.1f}% of image)")
             else:
                 print(f"NO CROPPING: Using full image {self.original_size}")
 
             # Always add resize transform
             self.transforms.append(transforms.Resize(self.out_size, interpolation=self.interpolation))
 
-            # Optional transforms (currently disabled)
-            self.transforms.append(transforms.RandomRotation(degrees=[-5.0, 5.0], expand=False))
-            # self.transforms.append(transforms.RandomHorizontalFlip(p=flip_p))
-
+            # Augmentations intended ONLY for the random/source image
+            # Apply geometric and photometric jitter to rand, keep canonical stable
             self.rand_only_transforms = [
+                transforms.RandomRotation(degrees=[-5.0, 5.0], expand=False),
                 transforms.ColorJitter(brightness=0.3, contrast=0.4, saturation=0.5)  # , hue=0.08)
             ]
 
@@ -226,14 +230,14 @@ class Sim2SimBase(Dataset):
                 if index == original_index:
                     # We've cycled through all indices, create dummy data
                     print(f"Error: Could not find any valid images after checking all seeds. Using dummy data.")
-                    image_0 = np.random.randint(0, 256, (240, 320, 3), dtype=np.uint8)
-                    image_1 = np.random.randint(0, 256, (240, 320, 3), dtype=np.uint8)
+                    image_0 = np.random.randint(0, 256, (480, 640, 3), dtype=np.uint8)
+                    image_1 = np.random.randint(0, 256, (480, 640, 3), dtype=np.uint8)
                     break
         else:
             # Max retries exceeded, use dummy data
             print(f"Error: Max retries ({max_retries}) exceeded for index {original_index}. Using dummy data.")
-            image_0 = np.random.randint(0, 256, (240, 320, 3), dtype=np.uint8)
-            image_1 = np.random.randint(0, 256, (240, 320, 3), dtype=np.uint8)
+            image_0 = np.random.randint(0, 256, (480, 640, 3), dtype=np.uint8)
+            image_1 = np.random.randint(0, 256, (480, 640, 3), dtype=np.uint8)
 
         with TimingContext("image process"):
             image_0 = np.array(image_0)

@@ -86,23 +86,45 @@ data:
     wrap: False
     shuffle_val_dataloader: False #True #?
     train:
-      target: ldm.data.sim2sim.Sim2SimBase
+      target: ldm.data.concat.ConcatDatasetFromConfig
       params:
-        len_file: "data_pair/cnt.pkl"
-        data_root: "data_pair"
-        split: "train"
-        original_size: [480, 640]  # Height x Width for 640x480 images
-        crop_ratio: 0.95            # NO CROPPING - use full image
-        out_size: [256, 256]       # Direct resize from 640x480 to 256x256
+        configs:
+          - target: ldm.data.sim2sim.Sim2SimBase
+            params:
+              len_file: "data_pair/cnt.pkl"
+              data_root: "data_pair"
+              split: "train"
+              original_size: [480, 640]
+              crop_ratio: 0.95
+              out_size: [256, 256]
+          - target: ldm.data.sim2sim.Sim2SimBase
+            params:
+              len_file: "data_pair_real2sim_transformed/cnt.pkl"
+              data_root: "data_pair_real2sim_transformed"
+              split: "train"
+              original_size: [480, 640]
+              crop_ratio: 0.95
+              out_size: [256, 256]
     validation:
-      target: ldm.data.sim2sim.Sim2SimBase
+      target: ldm.data.concat.ConcatDatasetFromConfig
       params:
-        len_file: "data_pair/cnt.pkl"
-        data_root: "data_pair"
-        split: "val"
-        original_size: [480, 640]  # Height x Width for 640x480 images
-        crop_ratio: 0.95            # NO CROPPING - use full image
-        out_size: [256, 256]       # Direct resize from 640x480 to 256x256
+        configs:
+          - target: ldm.data.sim2sim.Sim2SimBase
+            params:
+              len_file: "data_pair/cnt.pkl"
+              data_root: "data_pair"
+              split: "val"
+              original_size: [480, 640]
+              crop_ratio: 0.95
+              out_size: [256, 256]
+          - target: ldm.data.sim2sim.Sim2SimBase
+            params:
+              len_file: "data_pair_real2sim_transformed/cnt.pkl"
+              data_root: "data_pair_real2sim_transformed"
+              split: "val"
+              original_size: [480, 640]
+              crop_ratio: 0.95
+              out_size: [256, 256]
 
 lightning:
   callbacks:

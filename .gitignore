@@ -17,3 +17,5 @@ try*
 *.ckpt
 *.txt
 data_*
+.*
+AGENTS.md
