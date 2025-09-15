@@ -446,33 +446,48 @@ def main():
 
         checkpoint_path = opt.resume
 
-        # Load model
+        # Load model config
+        config = None
         config_path = os.path.join(os.path.dirname(checkpoint_path), "..", "configs")
-        config_files = [f for f in os.listdir(config_path) if f.endswith('.yaml')]
-        if config_files:
-            config = OmegaConf.load(os.path.join(config_path, config_files[0]))
-            model = instantiate_from_config(config.model)
-            model = model.load_from_checkpoint(checkpoint_path, **config.model.params)
+        if os.path.isdir(config_path):
+            cfgs = [f for f in os.listdir(config_path) if f.endswith('.yaml')]
+            if cfgs:
+                config = OmegaConf.load(os.path.join(config_path, cfgs[0]))
 
-            # Setup model for inference
-            use_fp16 = True
-            dtype = torch.float16
-            if use_fp16:
-                model.model.diffusion_model.dtype = dtype
-                model.to(dtype)
+        # Fallback: allow explicit --base config when no adjacent config is found
+        if config is None and getattr(opt, "base", None):
+            try:
+                base_cfg = opt.base[0] if isinstance(opt.base, (list, tuple)) else opt.base
+                config = OmegaConf.load(base_cfg)
+                print(f"Loaded config from --base: {base_cfg}")
+            except Exception as e:
+                print(f"Failed to load --base config: {e}")
 
-            model.cuda()
-            model.eval()
+        if config is None:
+            print("Could not find config file. Please pass one via --base <config.yaml>.")
+            return
 
-            # Run simulation evaluation
-            generate_sim_rand_to_cano_comparisons(
-                model,
-                data_root=opt.data_root,
-                sample_every=opt.sample_every,
-                max_samples=opt.max_samples
-            )
-        else:
-            print("Could not find config file!")
+        # Instantiate and load checkpoint
+        model = instantiate_from_config(config.model)
+        model = model.load_from_checkpoint(checkpoint_path, **config.model.params)
+
+        # Setup model for inference
+        use_fp16 = True
+        dtype = torch.float16
+        if use_fp16:
+            model.model.diffusion_model.dtype = dtype
+            model.to(dtype)
+
+        model.cuda()
+        model.eval()
+
+        # Run simulation evaluation
+        generate_sim_rand_to_cano_comparisons(
+            model,
+            data_root=opt.data_root,
+            sample_every=opt.sample_every,
+            max_samples=opt.max_samples
+        )
     else:
         print("Use --sim-eval flag to run simulation evaluation")
         print("Example: python eval.py --sim-eval --resume path/to/checkpoint.ckpt")

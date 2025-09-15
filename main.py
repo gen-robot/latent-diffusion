@@ -551,13 +551,18 @@ if __name__ == "__main__":
         trainer_kwargs = dict()
 
         # default logger configs
+        # Determine offline mode for WandB: honor --debug or environment variables
+        wandb_offline = bool(opt.debug) or \
+            (str(os.environ.get("WANDB_MODE", "")).lower() == "offline") or \
+            (str(os.environ.get("WANDB_DISABLED", "")).lower() in ("true", "1", "yes"))
+
         default_logger_cfgs = {
             "wandb": {
                 "target": "pytorch_lightning.loggers.WandbLogger",
                 "params": {
                     "name": nowname,
                     "save_dir": logdir,
-                    "offline": opt.debug,
+                    "offline": wandb_offline,
                     # "offline": True, 
                     "id": nowname,
                 }

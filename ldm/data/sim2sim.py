@@ -80,9 +80,9 @@ class Sim2SimEmpty(Dataset):
 
 class Sim2SimBase(Dataset):
     def __init__(self,
-                 len_file,
-                 data_root,
-                 split,
+                 len_file=None,
+                 data_root=None,
+                 split="train",
                  original_size=(240, 320),
                  out_size=(256, 256),
                  crop_ratio=0.95,
@@ -96,12 +96,29 @@ class Sim2SimBase(Dataset):
 
             self.jpeg = TurboJPEG()
 
+            if data_root is None:
+                raise ValueError("data_root must be provided for Sim2SimBase")
+
             self.data_root = data_root
 
-            with open(len_file, "rb") as f:
+            # Auto-generate cnt file if not provided or missing
+            self.len_file_path = None
+            if len_file is None:
+                self.len_file_path = os.path.join(self.data_root, "cnt.pkl")
+            else:
+                self.len_file_path = len_file
+
+            if not os.path.exists(self.len_file_path):
+                # Generate and persist a list of max step values per seed
+                out_dir = os.path.dirname(self.len_file_path) or self.data_root
+                os.makedirs(out_dir, exist_ok=True)
+                self._generate_cnt(self.len_file_path)
+
+            with open(self.len_file_path, "rb") as f:
                 self.len_file = pickle.load(f)
 
-            self.len_file = [(length - 1) // 10 + 1 if length > 0 else 0 for length in self.len_file]
+            # Convert from max-step (e.g. 180) to usable step count (e.g. 19)
+            self.len_file = [(length - 1) // 10 + 1 if length and length > 0 else 0 for length in self.len_file]
 
             train_len = int(len(self.len_file) * 0.99)
 
@@ -161,6 +178,56 @@ class Sim2SimBase(Dataset):
 
             with TimingContext("get item example"):
                 example = self.__getitem__(0)
+
+    def _generate_cnt(self, out_path: str):
+        """Scan `data_root` and create a cnt.pkl listing max available step value per seed.
+
+        For each `seed_*` directory, look into `ep_0` and find matching pairs of
+        files for both random and canonical images whose step number is a multiple
+        of 10. Record the maximum such step value (e.g., 180). If none are found,
+        record 0.
+        """
+        seed_dirs = []
+        try:
+            seed_dirs = sorted(
+                d for d in (os.listdir(self.data_root) if os.path.isdir(self.data_root) else [])
+                if d.startswith("seed_") and os.path.isdir(os.path.join(self.data_root, d))
+            )
+        except FileNotFoundError:
+            seed_dirs = []
+
+        max_steps = []
+        for sd in seed_dirs:
+            ep_dir = os.path.join(self.data_root, sd, "ep_0")
+            if not os.path.isdir(ep_dir):
+                max_steps.append(0)
+                continue
+
+            try:
+                files = os.listdir(ep_dir)
+            except Exception:
+                files = []
+
+            cano_steps = set()
+            rand_steps = set()
+            for fn in files:
+                if fn.endswith('.jpg') and 'step_' in fn:
+                    try:
+                        step_str = fn.split('step_')[-1].split('.')[0]
+                        step_val = int(step_str)
+                    except Exception:
+                        continue
+                    if fn.startswith('env_cano_cam_third_step_'):
+                        cano_steps.add(step_val)
+                    elif fn.startswith('env_rand_cam_third_step_'):
+                        rand_steps.add(step_val)
+
+            valid = sorted(x for x in (cano_steps & rand_steps) if x % 10 == 0)
+            max_steps.append(valid[-1] if valid else 0)
+
+        # If no seeds found, still create an empty list to avoid crashes
+        with open(out_path, 'wb') as f:
+            pickle.dump(max_steps, f)
 
     def __len__(self):
         return self.cum_len[-1]

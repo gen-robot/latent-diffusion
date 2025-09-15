@@ -1,0 +1,43 @@
+# Overrides for training on data_pair only
+
+model:
+  # Lower LR for cleaner finetuning; pair with `--scale_lr False`
+  base_learning_rate: 1.0e-5
+
+data:
+  target: main.DataModuleFromConfig
+  params:
+    batch_size: 16
+    num_workers: 32
+    wrap: False
+    shuffle_val_dataloader: False
+    train:
+      target: ldm.data.concat.ConcatDatasetFromConfig
+      params:
+        configs:
+          - target: ldm.data.sim2sim.Sim2SimBase
+            params:
+              len_file: "data_pair/cnt.pkl"
+              data_root: "data_pair"
+              split: "train"
+              original_size: [480, 640]
+              crop_ratio: 0.95
+              out_size: [256, 256]
+    validation:
+      target: ldm.data.concat.ConcatDatasetFromConfig
+      params:
+        configs:
+          - target: ldm.data.sim2sim.Sim2SimBase
+            params:
+              len_file: "data_pair/cnt.pkl"
+              data_root: "data_pair"
+              split: "val"
+              original_size: [480, 640]
+              crop_ratio: 0.95
+              out_size: [256, 256]
+
+lightning:
+  trainer:
+    # Train longer and validate more often during finetuning
+    max_epochs: 15
+    val_check_interval: 200
